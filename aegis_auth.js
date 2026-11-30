@@ -103,6 +103,13 @@ class FallbackAegisClient {
     }
   }
 
+  getPublicOrigin(req) {
+    const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() ||
+      (String(req.headers['cf-visitor'] || '').includes('"https"') ? 'https' : 'http');
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '127.0.0.1:3001').split(',')[0].trim();
+    return `${proto}://${host}`;
+  }
+
   async verifyNodeHttp(req, res) {
     const verdict = await this.authorizeIncoming(req);
     if (verdict.allowed) {
@@ -112,7 +119,7 @@ class FallbackAegisClient {
     }
     const wantsHtml = (req.headers.accept || '').includes('text/html') && !(req.url || '').startsWith('/api');
     if (verdict.statusCode === 401 && wantsHtml) {
-      const backUrl = encodeURIComponent(`http://${req.headers.host || '127.0.0.1:3001'}${req.url || '/'}`);
+      const backUrl = encodeURIComponent(`${this.getPublicOrigin(req)}${req.url || '/'}`);
       res.writeHead(302, { Location: `${this.getRedirectBase(req)}/?next=${backUrl}` });
       res.end();
       return false;
