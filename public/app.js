@@ -25,6 +25,7 @@
     dirCrumb: document.getElementById('dirCrumb'),
     fileList: document.getElementById('fileList'),
     docBreadcrumb: document.getElementById('docBreadcrumb'),
+    aegisUserBadge: document.getElementById('aegisUserBadge'),
     saveBadge: document.getElementById('saveBadge'),
     historyBtn: document.getElementById('historyBtn'),
     downloadBtn: document.getElementById('downloadBtn'),
@@ -1038,7 +1039,37 @@
     if (!state.openFile) renderHome();
   };
 
+  // AegisGate User Control
+  async function loadAegisUser() {
+    try {
+      const me = await api('/api/auth/me');
+      if (me.aegisEnabled && me.user && els.aegisUserBadge) {
+        const name = me.user.display_name || me.user.username || 'User';
+        const level = me.accessLevel || 'read_write';
+        els.aegisUserBadge.textContent = `🛡️ ${name} (${level})`;
+        els.aegisUserBadge.href = me.aegisPublicUrl || `http://${window.location.hostname}:7700`;
+        els.aegisUserBadge.classList.remove('hidden');
+
+        if (level === 'read_only') {
+          document.body.dataset.aegisReadOnly = 'true';
+          els.saveBtn.classList.add('hidden');
+          els.newLibBtn.classList.add('hidden');
+          els.newFolderBtn.classList.add('hidden');
+          els.uploadBtn.classList.add('hidden');
+        }
+      }
+      if (me.aegisEnabled && !document.getElementById('aegis-guard-script')) {
+        const s = document.createElement('script');
+        s.id = 'aegis-guard-script';
+        s.src = `${me.aegisPublicUrl || `http://${window.location.hostname}:7700`}/sdk/aegis-guard.js`;
+        s.onerror = () => {};
+        document.body.appendChild(s);
+      }
+    } catch {}
+  }
+
   // Init
+  loadAegisUser();
   loadLibraries();
   refreshSyncStatus();
   setInterval(() => refreshSyncStatus(false), 15000);

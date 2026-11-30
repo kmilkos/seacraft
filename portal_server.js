@@ -4,6 +4,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFile, spawn } = require('node:child_process');
+const { createAegisClient } = require('./aegis_auth');
 
 const PORT = 3001;
 const HOST = '0.0.0.0';
@@ -65,6 +66,31 @@ function saveDeviceIp(ip) {
 
 if (!fs.existsSync(STORAGE_DIR)) {
   fs.mkdirSync(STORAGE_DIR, { recursive: true, mode: 0o777 });
+}
+
+function loadAppConfig() {
+  try {
+    return JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+let aegisClientPromise = null;
+function getAegisClient() {
+  const cfg = loadAppConfig();
+  if (cfg.aegisEnabled === false || process.env.AEGIS_ENABLED === 'false') {
+    return Promise.resolve(null);
+  }
+  if (!aegisClientPromise) {
+    aegisClientPromise = createAegisClient({
+      appSlug: cfg.aegisAppSlug || process.env.AEGIS_APP_SLUG || 'seacraft',
+      aegisUrl: cfg.aegisUrl || process.env.AEGIS_URL || 'http://127.0.0.1:7700',
+      publicRedirectUrl: cfg.aegisPublicUrl || process.env.AEGIS_PUBLIC_URL || 'http://192.168.1.8:7700',
+      failOpen: false
+    });
+  }
+  return aegisClientPromise;
 }
 
 const MIME_TYPES = {
@@ -211,6 +237,21 @@ async function handleApi(req, res, urlObj) {
       nodeVersion: process.version,
       storageDir: STORAGE_DIR
     });
+  }
+
+  if (pathname === '/api/auth/me' && req.method === 'GET') {
+    const cfg = loadAppConfig();
+    return sendJson(res, 200, {
+      authenticated: Boolean(req.aegisUser),
+      aegisEnabled: cfg.aegisEnabled !== false && process.env.AEGIS_ENABLED !== 'false',
+      user: req.aegisUser || null,
+      accessLevel: req.aegisAccessLevel || 'read_write',
+      aegisPublicUrl: cfg.aegisPublicUrl || process.env.AEGIS_PUBLIC_URL || 'http://192.168.1.8:7700'
+    });
+  }
+
+  if (req.aegisAccessLevel === 'read_only' && req.method !== 'GET') {
+    return sendJson(res, 403, { error: 'Read-only access: modifications are disabled for your AegisGate role.' });
   }
 
   // Libraries
@@ -623,9 +664,19 @@ async function handleApi(req, res, urlObj) {
   return sendJson(res, 404, { error: 'API endpoint not found' });
 }
 
+const PUBLIC_EXEMPT_PATHS = new Set(['/api/health', '/manifest.webmanifest', '/icon.svg', '/sw.js']);
+
 const server = http.createServer(async (req, res) => {
   try {
     const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+
+    if (!PUBLIC_EXEMPT_PATHS.has(urlObj.pathname)) {
+      const aegis = await getAegisClient();
+      if (aegis && !(await aegis.verifyNodeHttp(req, res))) {
+        return;
+      }
+    }
+
     if (urlObj.pathname.startsWith('/api/')) {
       return await handleApi(req, res, urlObj);
     }
